@@ -40,9 +40,9 @@ export function newAnonymousProfile(entropy = crypto.randomBytes(72)) {
   }
 }
 
-export function userAgent(device = DEFAULT_DEVICE) {
+export function userAgent(device = DEFAULT_DEVICE, versionCode = '73932') {
   const d = device || DEFAULT_DEVICE
-  return `com.phoenix.read/73932 (Linux; U; Android ${d.osVersion}; zh_CN; ${d.model}; Build/${d.build}; Cronet/TTNetVersion:8d40f833 2026-03-03 QuicVersion:21ac1950 2025-11-18)`
+  return `com.phoenix.read/${versionCode} (Linux; U; Android ${d.osVersion}; zh_CN; ${d.model}; Build/${d.build}; Cronet/TTNetVersion:8d40f833 2026-03-03 QuicVersion:21ac1950 2025-11-18)`
 }
 
 function registerHeader(profile, generatedAtMs) {
@@ -119,6 +119,9 @@ export function contentMd5(body) {
   return crypto.createHash('md5').update(body).digest('hex').toUpperCase()
 }
 
+// Go 兼容的 gzip（OS=255、mtime=0）：取流 body 必须与 SDK gzipBytes 字节一致。
+export function gzipGoCompatible(data) { return gzipWithHeader(data, 0) }
+
 export const __test = { uuid, registerHeader, marshalOrdered, gzipWithHeader, crc32 }
 
 // ---- 注册请求 ------------------------------------------------------------
@@ -159,8 +162,9 @@ export async function registerDevice({ requestFn, profile = newAnonymousProfile(
   for (const line of (Array.isArray(setCookie) ? setCookie : [setCookie].filter(Boolean))) {
     const m = String(line).match(/(?:^|;\s*)(ttreq|store-region|store-region-src)=([^;]*)/g)
     if (m) for (const pair of m) {
-      const at = pair.indexOf('=')
-      cookies[pair.slice(0, at).trim()] = pair.slice(at + 1).trim()
+      const clean = pair.replace(/^;\s*/, '').trim()
+      const at = clean.indexOf('=')
+      if (at > 0) cookies[clean.slice(0, at).trim()] = clean.slice(at + 1).trim()
     }
   }
   return {

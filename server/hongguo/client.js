@@ -14,7 +14,7 @@ import { ALLOW_INSECURE_TLS, assertPublicTarget, httpError } from '../proxy-core
 import crypto from 'node:crypto'
 import zlib from 'node:zlib'
 import { signGET, signPOST, signPlaybackLegacy, signPlaybackV5, DEFAULT_UA } from './sign.js'
-import { registerDevice, userAgent as appUserAgent } from './register.js'
+import { registerDevice, userAgent as appUserAgent, gzipGoCompatible } from './register.js'
 
 const DATA_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../data')
 const DEVICE_FILE = path.join(DATA_DIR, 'hongguo-device.json')
@@ -28,7 +28,6 @@ export class HongguoError extends Error {
     super(message); this.status = status; this.code = code
   }
 }
-
 // ---- 设备身份 ------------------------------------------------------------
 
 async function readJson(file) {
@@ -52,7 +51,6 @@ export async function getDevice() {
   }
   return null
 }
-
 // 缺少本地设备身份时自动匿名注册（openhongguo 协议的可移植实现），成功后持久化。
 let registering = null
 export async function ensureDevice() {
@@ -88,7 +86,6 @@ export async function clearDevice() {
   await fs.unlink(DEVICE_FILE).catch((err) => { if (err.code !== 'ENOENT') throw err })
   return { ok: true }
 }
-
 // ---- 出网 ----------------------------------------------------------------
 
 function request(urlText, { method = 'GET', headers = {}, body = '', timeout = 15000, redirects = 0 } = {}) {
@@ -120,13 +117,11 @@ function request(urlText, { method = 'GET', headers = {}, body = '', timeout = 1
     }, reject)
   })
 }
-
 // 游客票据 cookie：注册响应下发的 ttreq 必须带回，否则接口返回空/风控。
 function guestCookies(device) {
   if (!device?.ttreq) return ''
   return `passport_csrf_token=; passport_csrf_token_default=; store-region=${device.storeRegion || ''}; store-region-src=${device.storeRegionSrc || ''}; install_id=${device.installId || ''}; ttreq=${device.ttreq}`
 }
-
 // 按 openhongguo protocol.DeviceQueryPairs 构造完整设备参数。
 function deviceQueryPairs(d) {
   return [
@@ -142,7 +137,6 @@ function deviceQueryPairs(d) {
     ['is_android_pad_screen', '0'], ['openudid', d.openudid || '']
   ]
 }
-
 // 一次已签名请求：用 sign.js 生成 query + 头，GET 直接带 query，POST body 单独签。
 async function signedApi(path, extraPairs = [], { method = 'GET', body = '' } = {}) {
   const device = await ensureDevice()
@@ -156,7 +150,7 @@ async function signedApi(path, extraPairs = [], { method = 'GET', body = '' } = 
   const headers = {
     ...signed.headers,
     Referer: 'https://www.hongguoduanju.com/',
-    'User-Agent': appUserAgent(),
+    'User-Agent': appUserAgent(undefined, '74332'),
     'x-ss-dp': '8662',
     'lc': '101',
     'x-reading-request': `${nowMs}-${crypto.randomInt(0, 2 ** 31)}`,
@@ -172,7 +166,6 @@ async function signedApi(path, extraPairs = [], { method = 'GET', body = '' } = 
   if (json?.code && json.code !== 0) throw new HongguoError(502, `红果接口异常（code=${json.code}）：${json.message || ''}`)
   return json
 }
-
 // ---- 字段归一化 ----------------------------------------------------------
 
 const firstUrl = (u) => (typeof u === 'string' ? u : '')
@@ -205,7 +198,6 @@ export function normalizeSeriesList(items) {
   }
   return out
 }
-
 // ---- 取数 ----------------------------------------------------------------
 
 // 递归从 bookmall 的 cell_data 树里提取短剧卡片（兼容 search_tabs 结构）。
@@ -382,7 +374,7 @@ export async function playEpisodeLegacy(seriesId, episodeId) {
       'x-ss-dp': '8662',
       lc: '101',
       'x-reading-request': `${nowMs}-${crypto.randomInt(0, 2 ** 31)}`,
-      'User-Agent': appUserAgent()
+      'User-Agent': appUserAgent(undefined, '74332')
     }
   })
   if (reply.status !== 200 || !reply.text.trim()) {
@@ -410,6 +402,40 @@ export async function playEpisodeLegacy(seriesId, episodeId) {
   return { streams, duration: Number(data.video_duration) || 0 }
 }
 
+// video_tab GET route：SignPlaybackV5 无 body，最轻量的取流路径。
+export async function playEpisodeVideoTab(seriesId, episodeId) {
+  const sid = String(seriesId || '').trim(), eid = String(episodeId || '').trim()
+  if (!sid || !eid) throw httpError(400, '缺少剧集或选集 id')
+  const d = await ensureDevice()
+  const pairs = [
+    ['aid','8662'],['app_name','novelread'],['version_code','74332'],['version_name',VERSION_NAME],
+    ['channel','xiaomi_8662_64'],['device_platform','android'],['device_type','23127PN0CC'],['os_version','14'],
+    ['update_version_code','74332'],['iid', d.installId||d.deviceId],['cdid', d.cdid||''],['device_id', d.deviceId],
+    ['video_id', eid],['video_id_type','0'],['device_level','1'],['need_all_video_definition','1'],
+    ['need_mp4_align','0'],['use_os_player','0'],['video_platform','1024'],['source','0'],['from_video_id','']
+  ]
+  const signed = signPlaybackV5(pairs, Date.now(), null)
+  const url = `${API_ORIGIN}/reading/bookapi/video_tab/multi_video_model/v1/?${signed.query}`
+  const reply = await request(url, { method: 'GET', headers: {
+    ...signed.headers, Accept: 'application/json; charset=utf-8,application/x-protobuf',
+    'x-xs-from-web':'0','x-ss-dp':'8662',lc:'101',
+    'x-reading-request':`${Date.now()}-${crypto.randomInt(0,2**31)}`,'User-Agent':appUserAgent(undefined, '74332')
+  }})
+  if (reply.status !== 200 || !reply.text.trim()) throw new HongguoError(502, `video_tab 取流空响应（HTTP ${reply.status}）`)
+  const json = JSON.parse(reply.text)
+  const data = json?.data || {}
+  const seed = String(data.key_seed || '')
+  const vlist = Array.isArray(data.video_list) ? data.video_list : (data.dynamic_video?.dynamic_video_list || [])
+  const streams = vlist.map((item) => {
+    const meta = item.video_meta || item
+    let playUrl=''; try { playUrl = decodePlaybackUrl(item.main_url || item.backup_url || '', seed) } catch {}
+    return { definition:String(meta.definition||''),quality:String(meta.quality||meta.quality_desc||''),codec:String(meta.codec_type||''),width:Number(meta.vwidth)||0,height:Number(meta.vheight)||0,playUrl }
+  }).filter((x)=>x.playUrl)
+  if (!streams.length) throw new HongguoError(502,'video_tab 未解析到可播放流')
+  streams.sort((a,b)=>(b.height||0)-(a.height||0))
+  return { streams, duration: Number(data.video_duration)||0 }
+}
+
 // 取流主路径：V5 player（gzip body + SignPlaybackV5），与 SDK RouteV5Player 一致。
 export async function playEpisodeV5(seriesId, episodeId) {
   const sid = String(seriesId || '').trim()
@@ -421,7 +447,7 @@ export async function playEpisodeV5(seriesId, episodeId) {
     mixed_video_id_map: { '1004': [eid] },
     dr_scene: 'player'
   })
-  const body = zlib.gzipSync(Buffer.from(rawBody))
+  const body = gzipGoCompatible(Buffer.from(rawBody))
   const d = device
   const pairs = [
     ['device_platform','android'],['os','android'],['ssmix','a'],['_rticket',''],
@@ -435,14 +461,14 @@ export async function playEpisodeV5(seriesId, episodeId) {
   const signed = signPlaybackV5(pairs, Date.now(), body)
   const url = `${API_ORIGIN}/novel/player/multi_video_model/player/v1?${signed.query}`
   const reply = await request(url, {
-    method: 'POST', body: body.toString('binary'),
+    method: 'POST', body,
     headers: {
       ...signed.headers,
       'Content-Encoding': 'gzip',
       Accept: 'application/json; charset=utf-8,application/x-protobuf',
       'x-xs-from-web': '0', 'x-ss-dp': '8662', lc: '101',
       'x-reading-request': `${Date.now()}-${crypto.randomInt(0, 2 ** 31)}`,
-      'User-Agent': appUserAgent()
+      'User-Agent': appUserAgent(undefined, '74332')
     }
   })
   if (reply.status !== 200 || !reply.text.trim()) throw new HongguoError(502, `V5 取流返回空响应（HTTP ${reply.status}）`)
@@ -462,11 +488,12 @@ export async function playEpisodeV5(seriesId, episodeId) {
 }
 
 export async function playEpisode(seriesId, episodeId) {
-  try { return await playEpisodeV5(seriesId, episodeId) }
-  catch (v5err) {
-    try { return await playEpisodeLegacy(seriesId, episodeId) }
-    catch (legacyErr) { throw new HongguoError(502, `取流失败：V5=${v5err.message}; legacy=${legacyErr.message}`) }
+  const errors = []
+  for (const [name, fn] of [['video_tab', playEpisodeVideoTab], ['v5', playEpisodeV5], ['legacy', playEpisodeLegacy]]) {
+    try { return await fn(seriesId, episodeId) }
+    catch (err) { errors.push(`${name}=${err.message}`) }
   }
+  throw new HongguoError(502, `取流失败（已尝试全部 route）：${errors.join('; ')}`)
 }
 
 export const __test = { normalizeSeries, normalizeSeriesList, extractPage }
