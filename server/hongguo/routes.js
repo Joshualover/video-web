@@ -7,7 +7,7 @@ import { agentFor, proxyStatus } from '../net.js'
 import { ALLOW_INSECURE_TLS, assertPublicTarget, tokenFromRequest } from '../proxy-core.js'
 import { DEFAULT_UA } from './sign.js'
 import {
-  clearDevice, getDevice, getFeed, getSeriesDetail, saveDevice, searchSeries
+  clearDevice, getDevice, getFeed, getSeriesDetail, playEpisode, saveDevice, searchSeries
 } from './client.js'
 
 const router = express.Router()
@@ -80,6 +80,19 @@ router.get('/detail', async (req, res) => {
     const data = await getSeriesDetail(String(req.query.id || ''))
     res.json({ item: proxied(data.item, req), episodes: data.episodes })
   } catch (err) { fail(res, err, '读取剧集详情失败') }
+})
+
+router.get('/play', async (req, res) => {
+  try {
+    const data = await playEpisode(String(req.query.series || ''), String(req.query.episode || ''))
+    const token = tokenFromRequest(req)
+    const suffix = token ? `&token=${encodeURIComponent(token)}` : ''
+    const wrap = (url) => `/api/hongguo/media?url=${encodeURIComponent(url)}${suffix}`
+    res.json({
+      ...data,
+      streams: data.streams.map((s) => ({ ...s, playUrl: wrap(s.playUrl) }))
+    })
+  } catch (err) { fail(res, err, '取流失败') }
 })
 
 function stream(req, res, urlText, state = {}) {

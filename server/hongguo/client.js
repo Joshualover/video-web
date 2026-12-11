@@ -11,7 +11,8 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { agentFor } from '../net.js'
 import { ALLOW_INSECURE_TLS, assertPublicTarget, httpError } from '../proxy-core.js'
-import { signGET, signPOST, DEFAULT_UA } from './sign.js'
+import crypto from 'node:crypto'
+import { signGET, signPOST, signPlaybackLegacy, DEFAULT_UA } from './sign.js'
 
 const DATA_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../data')
 const DEVICE_FILE = path.join(DATA_DIR, 'hongguo-device.json')
@@ -192,9 +193,90 @@ export async function getSeriesDetail(id) {
   return { item, episodes }
 }
 
-// 取流走 playback v5 专用签名，本轮未移植；给出明确说明而不是伪装成功。
-export async function playEpisode(_seriesId, _episodeId) {
-  throw new HongguoError(501, '红果取流需要 playback v5 专用签名（x-argus/x-ladon 的播放变体），尚未移植；列表/搜索/详情已可用')
+// ---- 播放 URL 解密（0xa8 key_seed 信封）---------------------------------
+
+const URL_SEED_CONSTANTS = Buffer.from([
+  0x4d,0xd4,0xc2,0xe6,0xb8,0x31,0x62,0x09,0x0e,0x52,0xb3,0xc7,0xa6,0x73,0x3b,0xa4,
+  0x1c,0xb2,0x46,0x2b,0x82,0x9a,0xb5,0x8a,0x19,0x6b,0x39,0xdb,0x57,0x17,0x75,0x24,
+  0xf4,0x9b,0xaf,0x7f,0x08,0xe8,0xd6,0x8d,0x26,0xa7,0x2e,0x37,0xc1,0xa9,0x5a,0x2f,
+  0x1f,0x05,0xa5,0x18,0x92,0xae,0xf2,0x94,0x97,0x32,0xb6,0x2a,0x38,0xaa,0xdd,0x58
+])
+
+function decodeUrlBase64(value) {
+  const v = String(value || '').trim().replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+  return Buffer.from(v, 'base64url')
+}
+
+export function decodePlaybackUrl(value, seed) {
+  const v = String(value || '').trim()
+  if (v.startsWith('https://') || v.startsWith('http://')) return v
+  let raw = decodeUrlBase64(v)
+  if (!raw.length) throw new HongguoError(502, '播放地址不是可识别的编码数据')
+  if (raw[0] === 0xa8) {
+    if (raw.length < 20 || raw[2] !== 1 || raw[3] !== 0 || (raw.length - 4) % 16 !== 0) {
+      throw new HongguoError(502, '播放地址信封格式无效')
+    }
+    const seedBytes = decodeUrlBase64(seed)
+    if (!seedBytes.length) throw new HongguoError(502, '播放地址缺少 key_seed')
+    const first = crypto.createHash('sha512').update(seedBytes).digest()
+    const key = crypto.createHash('sha512').update(Buffer.concat([first, URL_SEED_CONSTANTS])).digest()
+    const decipher = crypto.createDecipheriv('aes-128-cbc', key.subarray(0, 16), key.subarray(16, 32))
+    decipher.setAutoPadding(false)
+    let plain = Buffer.concat([decipher.update(raw.subarray(4)), decipher.final()])
+    const pad = plain[plain.length - 1]
+    if (pad > 0 && pad <= 16) plain = plain.subarray(0, plain.length - pad)
+    raw = plain
+  }
+  const decoded = raw.toString('utf8').replace(/\0+$/, '').trim()
+  if (!decoded.startsWith('https://') && !decoded.startsWith('http://')) {
+    throw new HongguoError(502, '播放地址解密后不是 HTTP(S) 地址')
+  }
+  return decoded
+}
+
+// 取流：用 playback legacy 签名（Argus 551 + Ladon + medusa v5）请求 video_model。
+export async function playEpisode(seriesId, episodeId) {
+  const sid = String(seriesId || '').trim()
+  const eid = String(episodeId || '').trim()
+  if (!sid || !eid) throw httpError(400, '缺少剧集或选集 id')
+  const device = await getDevice()
+  if (!device) throw new HongguoError(401, '缺少设备身份：请先配置 device_id/install_id')
+  const pairs = [
+    ['aid', '8662'], ['device_platform', 'android'], ['device_type', '23127PN0CC'],
+    ['device_brand', 'Xiaomi'], ['os_version', '14'], ['version_name', VERSION_NAME],
+    ['device_id', device.deviceId], ['iid', device.installId || device.deviceId],
+    ['series_id', sid]
+  ]
+  const body = JSON.stringify({ req_type: 1, series_id: sid, video_id: eid, video_id_type: 1 })
+  const signed = signPlaybackLegacy('/novel/player/video_model/v1/', pairs, Date.now(), device.deviceId, VERSION_NAME, Buffer.from(body))
+  const url = `${API_ORIGIN}/novel/player/video_model/v1/?${signed.query}`
+  const reply = await request(url, {
+    method: 'POST', body,
+    headers: { ...signed.headers, Referer: 'https://www.hongguoduanju.com/', 'User-Agent': DEFAULT_UA }
+  })
+  if (reply.status !== 200 || !reply.text.trim()) {
+    throw new HongguoError(502, `红果取流失败（HTTP ${reply.status}）：可能是设备身份/签名未被接受`)
+  }
+  const json = JSON.parse(reply.text)
+  const data = json?.data || {}
+  const seed = String(data.key_seed || '')
+  const videoList = Array.isArray(data.video_list) ? data.video_list : (data.dynamic_video?.dynamic_video_list || [])
+  const streams = videoList.map((item) => {
+    const meta = item.video_meta || item
+    const encUrl = item.main_url || item.backup_url || ''
+    let playUrl = ''
+    try { playUrl = decodePlaybackUrl(encUrl, seed) } catch { playUrl = '' }
+    return {
+      definition: String(meta.definition || ''),
+      quality: String(meta.quality || meta.quality_desc || ''),
+      codec: String(meta.codec_type || ''),
+      width: Number(meta.vwidth) || 0, height: Number(meta.vheight) || 0,
+      playUrl
+    }
+  }).filter((s) => s.playUrl)
+  if (!streams.length) throw new HongguoError(502, '未解析到可播放的流（URL 解密失败或响应无 video_list）')
+  streams.sort((a, b) => (b.height || 0) - (a.height || 0))
+  return { streams, duration: Number(data.video_duration) || 0 }
 }
 
 export const __test = { normalizeSeries, normalizeSeriesList, extractPage }

@@ -1,8 +1,9 @@
 // 红果(hgsign)签名组装层：medusa v5 / 设备环境 / request 入口。
 // 按 MyDouyin internal/hg/hgsign 的语义用纯 JS 重写，逐层与 Go 对拍向量对齐。
 import crypto from 'node:crypto'
+import { argusHeader, ladonHeader } from './sign-playback.js'
 import {
-  rol32, ror32, le32, be32, md5Raw, concat, getIV, queryValue,
+  rol32, ror32, ror64, le32, be32, md5Raw, concat, getIV, queryValue,
   sm3Sum, varint, protoKey, protoBytes, protoString, protoSInt, protoFloat, protoEmpty,
   xGorgonFlags, heliosV5, xmxor, keyHash, f13V5, f13V5Variant,
   newAESV3, aesBlock
@@ -394,4 +395,83 @@ export const __test = {
   defaultMedusaEnv, medusaDeviceOf, buildEnv, drawEntropy, medusaRandom,
   medusaV5Message, medusaV5Env, medusaV5Device, medusaV5DeviceBlock, medusaV5JSON,
   assembleMedusaV5, sealMedusaV5, encryptPlaybackV5, newMedusaV5Input, encodeQuery
+}
+
+// ---- playback v5 / legacy 签名 --------------------------------------------
+
+// SignPlaybackV5：video_tab GET 或 player POST。不加 ts，flags 全零，真机布局。
+// _rticket 在 pairs 里原位填充（若没有则追加），步进到受支持的 medusa 变体。
+export function signPlaybackV5(pairs, nowMillis, body, { flags = DEVICE_FLAGS, status = MEDUSA_DEVICE_STATUS, emulator = false, entropy = null } = {}) {
+  const ts = (nowMillis / 1000) >>> 0
+  const bodyBuf = body != null ? Buffer.from(body) : null
+  const bodyMD5 = bodyBuf ? md5Raw(bodyBuf) : Buffer.alloc(16)
+  const withTicket = pairs.map((p) => [...p])
+  let slot = withTicket.findIndex((p) => p[0] === '_rticket')
+  if (slot < 0) { withTicket.push(['_rticket', '']); slot = withTicket.length - 1 }
+  const ent = entropy ? { ...entropy } : drawEntropy(nowMillis)
+  for (let offset = 0; offset < 1024; offset++) {
+    withTicket[slot][1] = String(nowMillis + offset)
+    const query = encodeQuery(withTicket)
+    const medusaIn = newMedusaV5Input(query, bodyBuf, ts)
+    if (!medusaIn) continue
+    const deviceID = queryValue(query, 'device_id')
+    const env = buildEnv(query, deviceID, ent)
+    if (emulator) env.device = null
+    env.status = status
+    const headers = {
+      'x-khronos': String(ts),
+      'x-helios': heliosV5(ts, ent.heliosRandom, APP_ID, PLAYBACK_LICENSE),
+      'x-medusa': assembleMedusaV5(medusaIn, deviceID, env, medusaRandom(ent), flags)
+    }
+    if (bodyBuf) {
+      headers['Content-Type'] = 'application/json; charset=utf-8'
+      headers['x-ss-stub'] = bodyMD5.toString('hex').toUpperCase()
+    }
+    return { query, headers }
+  }
+  throw new Error('playback V5 signing branch unavailable')
+}
+
+// SignPlaybackLegacy：用 signRequest 生成 core 头（真机 profile/全零 flags），
+// 再把 stub 的 x-argus/x-ladon 替换成真实 Argus 551 / Ladon 签名。
+export function signPlaybackLegacy(path, pairs, nowMillis, deviceID, versionName, body, { flags = DEVICE_FLAGS, status = MEDUSA_DEVICE_STATUS, entropy = null } = {}) {
+  const bodyBuf = body != null ? Buffer.from(body) : null
+  const bodyMD5 = bodyBuf ? md5Raw(bodyBuf) : Buffer.alloc(16)
+  // core 签名：复用 signRequest，但强制真机 env + profile flags。
+  const ent = entropy ? { ...entropy } : drawEntropy(nowMillis)
+  const signed = signRequestWithProfile(path, pairs, nowMillis, deviceID, versionName, bodyBuf, ent, flags, status)
+  const aid = queryValue(signed.query, 'aid') || APP_ID
+  const argusDevID = queryValue(signed.query, 'device_id') || deviceID
+  const headers = { ...signed.headers }
+  headers['x-argus'] = argusHeader(signed.query, bodyMD5, signed.khronos, ent.entropyNonce ?? crypto.randomBytes(4).readUInt32LE(0), aid, argusDevID, queryValue(signed.query, 'iid'))
+  headers['x-ladon'] = ladonHeader(signed.khronos, crypto.randomBytes(4).readUInt32LE(0), aid)
+  return { query: signed.query, headers }
+}
+
+// 与 signRequest 相同，但 env 用真机布局 + 指定 flags/status（profile 语义）。
+function signRequestWithProfile(path, pairs, nowMillis, deviceID, versionName, body, ent, flags, status) {
+  const hasBody = body != null
+  let query = '', khronos = 0, medusaIn = null, ticket = 0n
+  for (let offset = 0; offset < 1024; offset++) {
+    ticket = BigInt(nowMillis) + BigInt(offset)
+    khronos = Number(ticket / 1000n) >>> 0
+    const withTicket = [...pairs, ['ts', String(khronos)], ['_rticket', String(ticket)]]
+    query = encodeQuery(withTicket)
+    medusaIn = newMedusaV5Input(query, body, khronos)
+    if (medusaIn) break
+  }
+  if (!medusaIn) throw new Error('playback legacy signing branch unavailable')
+  const env = buildEnv(query, deviceID, ent)
+  env.status = status
+  const headers = {
+    'x-khronos': String(khronos),
+    'x-helios': heliosV5(khronos, ent.heliosRandom, APP_ID, PLAYBACK_LICENSE),
+    'x-gorgon': xGorgonFlags(query, body, hasBody, khronos, ent.gorgonRandom, flags, MEDUSA_SDK_CODE),
+    'x-medusa': assembleMedusaV5(medusaIn, deviceID, env, medusaRandom(ent), flags)
+  }
+  if (hasBody) {
+    headers['Content-Type'] = 'application/json; charset=utf-8'
+    headers['x-ss-stub'] = md5Raw(body).toString('hex').toUpperCase()
+  }
+  return { query, headers, khronos }
 }

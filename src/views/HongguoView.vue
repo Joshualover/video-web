@@ -27,6 +27,9 @@ const error = ref('')
 const detail = ref(null)
 const detailOpen = ref(false)
 const loadingDetail = ref(false)
+const playing = ref(false)
+const playUrl = ref('')
+const activeEpisode = ref(null)
 const deviceOpen = ref(false)
 const deviceId = ref('')
 const installId = ref('')
@@ -72,6 +75,17 @@ async function openDetail(item) {
     detail.value = { ...data.item, episodes: data.episodes || [] }
   } catch (err) { uiStore.toast(err?.message || '读取剧集详情失败', 'error') }
   finally { loadingDetail.value = false }
+}
+
+async function playEpisode(ep) {
+  if (!detail.value?.id || !ep?.id) return
+  playing.value = true; playUrl.value = ''; activeEpisode.value = ep.id
+  try {
+    const data = await hongguoApi.play(detail.value.id, ep.id)
+    playUrl.value = data.streams?.[0]?.playUrl || ''
+    if (!playUrl.value) throw new Error('没有可播放的地址')
+  } catch (err) { uiStore.toast(err?.message || '取流失败', 'error') }
+  finally { playing.value = false }
 }
 
 async function saveDevice() {
@@ -124,7 +138,7 @@ onMounted(() => refreshStatus().then(() => load(true)))
 
     <div class="notice">
       <AlertTriangle :size="16" />
-      <span>签名算法已与 SDK 向量对齐；设备注册协议在闭源 SDK 内无法实现，需从真机/抓包提供 device_id。取流需 playback v5 专用签名，尚未移植。</span>
+      <span>签名算法（含 playback 的 Argus 551 / Ladon / medusa v5）已与 SDK 向量对齐；设备注册协议在闭源 SDK 内无法实现，需从真机/抓包提供 device_id。</span>
     </div>
 
     <div v-if="error" class="alert" role="alert">
@@ -182,13 +196,17 @@ onMounted(() => refreshStatus().then(() => load(true)))
           <div class="detail-cover"><img v-if="detail.cover" :src="detail.cover" alt="" /><div v-else class="cover-fallback"><Clapperboard :size="30" /></div></div>
           <h3 class="detail-title">{{ detail.title }}</h3>
           <p v-if="detail.desc" class="detail-desc">{{ detail.desc }}</p>
+          <div v-if="playUrl" class="detail-player">
+            <video :key="playUrl" :src="playUrl" controls playsinline preload="metadata" />
+          </div>
+          <div v-else-if="playing" class="detail-loading"><Loader2 :size="24" class="spin" /><span>取流中…</span></div>
           <div v-if="detail.episodes.length" class="episode-head">选集（{{ detail.episodes.length }}）</div>
           <div class="episode-grid">
-            <button v-for="ep in detail.episodes" :key="ep.id" type="button" class="episode-chip" disabled title="取流需 playback v5 专用签名，尚未移植">
+            <button v-for="ep in detail.episodes" :key="ep.id" type="button" class="episode-chip" :class="{ active: activeEpisode === ep.id }" :disabled="playing" @click="playEpisode(ep)">
               {{ ep.index }} · {{ ep.title }}
             </button>
           </div>
-          <p class="play-note"><AlertTriangle :size="14" /> 取流需 playback v5 专用签名，尚未移植；列表与详情已可用。</p>
+          <p v-if="!playUrl" class="play-note"><AlertTriangle :size="14" /> 取流走 playback legacy 签名（Argus 551 + Ladon + medusa v5）；需要合法设备身份。</p>
           <a v-if="detail.pageUrl" class="detail-link" :href="detail.pageUrl" target="_blank" rel="noopener noreferrer"><ExternalLink :size="14" /> 在红果打开</a>
         </template>
         <div v-else class="detail-loading"><AlertTriangle :size="24" /><span>未获取到剧集内容</span></div>
@@ -269,7 +287,11 @@ onMounted(() => refreshStatus().then(() => load(true)))
 .detail-title{margin:16px 0 0;font-size:16px;line-height:1.5} .detail-desc{margin:8px 0 0;color:var(--text-dim);font-size:13px;line-height:1.65;white-space:pre-wrap}
 .episode-head{margin-top:16px;font-size:13px;color:var(--text-dim)}
 .episode-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(88px,1fr));gap:7px;margin-top:8px;max-height:200px;overflow:auto}
-.episode-chip{border:1px solid var(--border);background:var(--panel-2);color:var(--text-dim);border-radius:7px;padding:7px 4px;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:not-allowed;opacity:.7}
+.episode-chip{border:1px solid var(--border);background:var(--panel-2);color:var(--text-dim);border-radius:7px;padding:7px 4px;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;transition:border-color .15s,color .15s}
+.episode-chip:hover:not(:disabled){border-color:var(--brand);color:var(--text)}
+.episode-chip.active{border-color:var(--brand);background:var(--brand-soft);color:var(--brand);opacity:1}
+.detail-player{margin-top:14px;border-radius:10px;overflow:hidden;background:#000}
+.detail-player video{display:block;width:100%;max-height:60dvh;object-fit:contain}
 .play-note{display:flex;align-items:center;gap:6px;color:var(--warning);font-size:12px;line-height:1.6;margin:14px 0 0}
 .detail-link{display:inline-flex;align-items:center;gap:5px;color:var(--brand);font-size:12px;margin-top:12px}
 .spin{animation:spin 1s linear infinite} @keyframes spin{to{transform:rotate(360deg)}}
