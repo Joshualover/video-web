@@ -38,7 +38,8 @@ const platformItems = [
   { id: 'youtube', to: '/youtube', label: 'YouTube', icon: Youtube, color: '#ff4e4e' },
   { id: 'tiktok', to: '/tiktok', label: 'TikTok', icon: Music2, color: '#25f4ee' },
   { id: 'live', to: '/live', label: '直播', icon: Radio, color: '#2dd4bf' },
-  { id: 'xhs', to: '/xhs', label: '小红书', icon: Bookmark, color: '#ff2442' }
+  { id: 'xhs', to: '/xhs', label: '小红书', icon: Bookmark, color: '#ff2442' },
+  { id: 'hongguo', to: '/hongguo', label: '红果', icon: Clapperboard, color: '#ff6a3d' }
 ]
 
 const activePlatform = computed(
