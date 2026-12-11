@@ -225,7 +225,7 @@ onMounted(() => refreshStatus().then(() => {
               {{ ep.index }} · {{ ep.title }}
             </button>
           </div>
-          <p v-if="!playUrl" class="play-note"><AlertTriangle :size="14" /> 取流走 playback legacy 签名（Argus 551 + Ladon + medusa v5）；需要合法设备身份。</p>
+          <p v-if="!playUrl" class="play-note"><AlertTriangle :size="14" /> 点选集即可播放：取流走 playback V5/legacy 签名（Argus 551 + Ladon + medusa v5），已与 SDK 向量对齐。</p>
           <a v-if="detail.pageUrl" class="detail-link" :href="detail.pageUrl" target="_blank" rel="noopener noreferrer"><ExternalLink :size="14" /> 在红果打开</a>
         </template>
         <div v-else class="detail-loading"><AlertTriangle :size="24" /><span>未获取到剧集内容</span></div>

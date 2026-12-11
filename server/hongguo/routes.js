@@ -14,7 +14,7 @@ const router = express.Router()
 
 // 媒体代理只放行红果/番茄系 CDN，避免带固定 Referer 的接口被当成通用开放代理。
 const CDN_SUFFIXES = [
-  '.fqnovel.com', '.fqnovelpic.com', '.fqnovelcdn.com',
+  '.fqnovel.com', '.fqnovelpic.com', '.fqnovelcdn.com', '.qznovelvod.com', '.ixigua.com',
   '.bytedance.com', '.byteimg.com', '.bytevcloudapi.com',
   '.ixigua.com', '.douyinpic.com', '.snssdk.com'
 ]
@@ -110,10 +110,10 @@ function stream(req, res, urlText, state = {}) {
   assertPublicTarget(url.toString()).then(() => {
     const lib = url.protocol === 'https:' ? https : http
     const headers = {
-      'User-Agent': DEFAULT_UA, Referer: 'https://www.hongguoduanju.com/', Accept: '*/*',
+      'User-Agent': DEFAULT_UA, Accept: '*/*',
       ...(req.headers.range ? { Range: req.headers.range } : {})
     }
-    const upstream = lib.get(url, { agent: agentFor(url), rejectUnauthorized: !ALLOW_INSECURE_TLS, timeout: 30000, headers }, (remote) => {
+    const upstream = lib.get(url, { agent: undefined, rejectUnauthorized: !ALLOW_INSECURE_TLS, timeout: 30000, headers }, (remote) => {
       const code = remote.statusCode || 0
       if (code >= 300 && code < 400 && remote.headers.location) {
         remote.resume()

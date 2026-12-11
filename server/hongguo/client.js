@@ -21,7 +21,7 @@ const DEVICE_FILE = path.join(DATA_DIR, 'hongguo-device.json')
 const API_ORIGIN = 'https://api5-normal-sinfonlinea.fqnovel.com'
 const MAX_BODY = 8 * 1024 * 1024
 const MAX_REDIRECTS = 3
-const VERSION_NAME = '7.3.9.32'
+const VERSION_NAME = '7.4.3.32'
 
 export class HongguoError extends Error {
   constructor(status, message, code = '') {
@@ -88,7 +88,7 @@ export async function clearDevice() {
 }
 // ---- 出网 ----------------------------------------------------------------
 
-function request(urlText, { method = 'GET', headers = {}, body = '', timeout = 15000, redirects = 0 } = {}) {
+function request(urlText, { method = 'GET', headers = {}, body = '', timeout = 15000, redirects = 0, direct = false } = {}) {
   return new Promise((resolve, reject) => {
     let url
     try { url = new URL(urlText) } catch { reject(httpError(400, '无法解析的目标地址')); return }
@@ -96,13 +96,13 @@ function request(urlText, { method = 'GET', headers = {}, body = '', timeout = 1
     assertPublicTarget(url.toString()).then(() => {
       const lib = url.protocol === 'https:' ? https : http
       const req = lib.request(url, {
-        method, agent: agentFor(url), rejectUnauthorized: !ALLOW_INSECURE_TLS, timeout,
+        method, agent: direct ? undefined : agentFor(url), rejectUnauthorized: !ALLOW_INSECURE_TLS, timeout,
         headers: { 'User-Agent': DEFAULT_UA, Accept: 'application/json, text/plain, */*', ...headers }
       }, (res) => {
         const code = res.statusCode || 0
         if (code >= 300 && code < 400 && res.headers.location && redirects < MAX_REDIRECTS) {
           res.resume()
-          request(new URL(res.headers.location, url).toString(), { method, headers, body, timeout, redirects: redirects + 1 }).then(resolve, reject)
+          request(new URL(res.headers.location, url).toString(), { method, headers, body, timeout, redirects: redirects + 1, direct }).then(resolve, reject)
           return
         }
         const chunks = []; let total = 0
@@ -353,6 +353,32 @@ export function decodePlaybackUrl(value, seed) {
   return decoded
 }
 
+// 解析 playback 响应：data.video_model_data.<episodeId>.video_model 是 JSON 字符串。
+function parsePlaybackResponse(json, episodeID) {
+  const data = json?.data || {}
+  let entry = data
+  const vmd = data.video_model_data
+  if (vmd && typeof vmd === 'object') entry = vmd[episodeID] || vmd[Object.keys(vmd)[0]] || vmd
+  // 按 ctKey 分组
+  for (const key of ['1004', '11', '29']) {
+    if (entry?.[key] && typeof entry[key] === 'object') { entry = entry[key]; break }
+  }
+  let vm = entry?.video_model
+  if (typeof vm === 'string') { try { vm = JSON.parse(vm) } catch { vm = null } }
+  if (!vm) throw new HongguoError(502, '播放响应缺少 video_model')
+  const seed = String(vm.key_seed || entry.key_seed || data.key_seed || '')
+  const vlist = Array.isArray(vm.video_list) ? vm.video_list : (vm.dynamic_video?.dynamic_video_list || [])
+  const streams = vlist.map((item) => {
+    const meta = item.video_meta || item
+    let playUrl = ''
+    try { playUrl = decodePlaybackUrl(item.main_url || item.backup_url || item.m3u8 || '', seed) } catch {}
+    return { definition: String(meta.definition || ''), quality: String(meta.quality || meta.quality_desc || ''), codec: String(meta.codec_type || ''), width: Number(meta.vwidth) || 0, height: Number(meta.vheight) || 0, playUrl }
+  }).filter((x) => x.playUrl)
+  if (!streams.length) throw new HongguoError(502, '播放响应未解析到可播放流')
+  streams.sort((a, b) => (b.height || 0) - (a.height || 0))
+  return { streams, duration: Number(vm.video_duration || entry.video_duration || 0) }
+}
+
 // 取流：用 playback legacy 签名（Argus 551 + Ladon + medusa v5）请求 video_model。
 export async function playEpisodeLegacy(seriesId, episodeId) {
   const sid = String(seriesId || '').trim()
@@ -380,26 +406,7 @@ export async function playEpisodeLegacy(seriesId, episodeId) {
   if (reply.status !== 200 || !reply.text.trim()) {
     throw new HongguoError(502, `红果取流失败（HTTP ${reply.status}）：可能是设备身份/签名未被接受`)
   }
-  const json = JSON.parse(reply.text)
-  const data = json?.data || {}
-  const seed = String(data.key_seed || '')
-  const videoList = Array.isArray(data.video_list) ? data.video_list : (data.dynamic_video?.dynamic_video_list || [])
-  const streams = videoList.map((item) => {
-    const meta = item.video_meta || item
-    const encUrl = item.main_url || item.backup_url || ''
-    let playUrl = ''
-    try { playUrl = decodePlaybackUrl(encUrl, seed) } catch { playUrl = '' }
-    return {
-      definition: String(meta.definition || ''),
-      quality: String(meta.quality || meta.quality_desc || ''),
-      codec: String(meta.codec_type || ''),
-      width: Number(meta.vwidth) || 0, height: Number(meta.vheight) || 0,
-      playUrl
-    }
-  }).filter((s) => s.playUrl)
-  if (!streams.length) throw new HongguoError(502, '未解析到可播放的流（URL 解密失败或响应无 video_list）')
-  streams.sort((a, b) => (b.height || 0) - (a.height || 0))
-  return { streams, duration: Number(data.video_duration) || 0 }
+  return parsePlaybackResponse(JSON.parse(reply.text), eid)
 }
 
 // video_tab GET route：SignPlaybackV5 无 body，最轻量的取流路径。
@@ -416,24 +423,13 @@ export async function playEpisodeVideoTab(seriesId, episodeId) {
   ]
   const signed = signPlaybackV5(pairs, Date.now(), null)
   const url = `${API_ORIGIN}/reading/bookapi/video_tab/multi_video_model/v1/?${signed.query}`
-  const reply = await request(url, { method: 'GET', headers: {
+  const reply = await request(url, { method: 'GET', direct: true, headers: {
     ...signed.headers, Accept: 'application/json; charset=utf-8,application/x-protobuf',
     'x-xs-from-web':'0','x-ss-dp':'8662',lc:'101',
     'x-reading-request':`${Date.now()}-${crypto.randomInt(0,2**31)}`,'User-Agent':appUserAgent(undefined, '74332')
   }})
   if (reply.status !== 200 || !reply.text.trim()) throw new HongguoError(502, `video_tab 取流空响应（HTTP ${reply.status}）`)
-  const json = JSON.parse(reply.text)
-  const data = json?.data || {}
-  const seed = String(data.key_seed || '')
-  const vlist = Array.isArray(data.video_list) ? data.video_list : (data.dynamic_video?.dynamic_video_list || [])
-  const streams = vlist.map((item) => {
-    const meta = item.video_meta || item
-    let playUrl=''; try { playUrl = decodePlaybackUrl(item.main_url || item.backup_url || '', seed) } catch {}
-    return { definition:String(meta.definition||''),quality:String(meta.quality||meta.quality_desc||''),codec:String(meta.codec_type||''),width:Number(meta.vwidth)||0,height:Number(meta.vheight)||0,playUrl }
-  }).filter((x)=>x.playUrl)
-  if (!streams.length) throw new HongguoError(502,'video_tab 未解析到可播放流')
-  streams.sort((a,b)=>(b.height||0)-(a.height||0))
-  return { streams, duration: Number(data.video_duration)||0 }
+  return parsePlaybackResponse(JSON.parse(reply.text), eid)
 }
 
 // 取流主路径：V5 player（gzip body + SignPlaybackV5），与 SDK RouteV5Player 一致。
@@ -442,10 +438,11 @@ export async function playEpisodeV5(seriesId, episodeId) {
   const eid = String(episodeId || '').trim()
   if (!sid || !eid) throw httpError(400, '缺少剧集或选集 id')
   const device = await ensureDevice()
+  // 字段顺序按 Go json.Marshal（map key 排序）：biz_param, dr_scene, mixed_video_id_map
   const rawBody = JSON.stringify({
     biz_param: { detail_page_version: 0, device_level: 1, disable_digg_stat: false, disable_video_relate_book: false, need_all_video_definition: true, need_mp4_align: false, use_os_player: false, use_server_dns: false, video_platform: 1024 },
-    mixed_video_id_map: { '1004': [eid] },
-    dr_scene: 'player'
+    dr_scene: 'player',
+    mixed_video_id_map: { '1004': [eid] }
   })
   const body = gzipGoCompatible(Buffer.from(rawBody))
   const d = device
@@ -472,19 +469,7 @@ export async function playEpisodeV5(seriesId, episodeId) {
     }
   })
   if (reply.status !== 200 || !reply.text.trim()) throw new HongguoError(502, `V5 取流返回空响应（HTTP ${reply.status}）`)
-  const json = JSON.parse(reply.text)
-  const data = json?.data || {}
-  const seed = String(data.key_seed || '')
-  const videoList = Array.isArray(data.video_list) ? data.video_list : (data.dynamic_video?.dynamic_video_list || [])
-  const streams = videoList.map((item) => {
-    const meta = item.video_meta || item
-    let playUrl = ''
-    try { playUrl = decodePlaybackUrl(item.main_url || item.backup_url || '', seed) } catch {}
-    return { definition: String(meta.definition||''), quality: String(meta.quality||meta.quality_desc||''), codec: String(meta.codec_type||''), width: Number(meta.vwidth)||0, height: Number(meta.vheight)||0, playUrl }
-  }).filter((x) => x.playUrl)
-  if (!streams.length) throw new HongguoError(502, 'V5 取流未解析到可播放流')
-  streams.sort((a, b) => (b.height || 0) - (a.height || 0))
-  return { streams, duration: Number(data.video_duration) || 0 }
+  return parsePlaybackResponse(JSON.parse(reply.text), eid)
 }
 
 export async function playEpisode(seriesId, episodeId) {
