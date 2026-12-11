@@ -140,6 +140,18 @@ MUSIC_WARMUP=1                    # 启动后异步检测一遍音源，0 关闭
 > 本项目不存储、不转码、不传播内容；GD音乐台与 Piped / Invidious 实例均非本项目所有，
 > 可用性由对方决定。仅供本地学习使用。
 
+### 抖音短视频
+
+参考 [MyDouyin](https://github.com/margbug01/MyDouyin)（Apache-2.0）的抖音模式，按 Web 场景重写了只读链路，页面入口在顶部「抖音」：
+- **推荐流 / 精选 / 搜索**：推荐流可翻页连播；精选带 16 个分类；搜索走抖音「视频」标签页
+- **竖屏播放器**：原生 `<video>` + 画质切换（1080P / 720P / 540P 等）、上下条切换、空格播放/暂停、左右方向键换条；图文帖展示封面与配乐
+- **媒体代理**：`/api/douyin/media` 带 `www.douyin.com` 的 Referer 转发 mp4 与封面，Range 原样透传（可拖进度条），只放行抖音自家 CDN 域名
+- **接口**：`/api/douyin/status`、`/api/douyin/feed`、`/api/douyin/search`、`/api/douyin/cookie`（POST 保存 / DELETE 清除），均走本站令牌与限流
+- **登录态**：游客模式会自动注册 `ttwid` 匿名设备（存 `data/douyin-device.json`）；搜索需要登录，点页面右上角 Cookie 图标粘贴浏览器里的整条 Cookie，服务端以 0600 权限存在 `data/douyin.json`，不会下发到前端。触发验证时先在浏览器过一次验证再更新 Cookie
+- **签名**：`server/douyin/sign.js` 用纯 JS 实现 `a_bogus`（SM3 + 字段置换 + 噪声展开 + 变体 RC4 + 自定义 base64），`scripts/test-douyin.mjs` 里的定长向量与 Go 实现逐字节一致
+
+> 本轮只做只读模式：点赞 / 关注 / 评论 / 发弹幕等写操作，以及直播、红果、B站、YouTube、小说、有声书等其余模式均未移植。`a_bogus` 算法参考了 Evil0ctal/Douyin_TikTok_Download_API（Apache-2.0）与 MyDouyin，属于语义重写而非源码拷贝。Vercel 部署下 `api/` 只含 proxy/health，抖音接口需要跑 Node 服务（或自行把路由迁到 Serverless）。数据来自第三方接口，仅供本地学习使用。
+
 ### 其他
 - 登录保护：默认账号 `admin` / 密码 `admin123`（设置页可修改、退出）。**注意这只是本地 UI 门槛**：口令与登录态都只存在浏览器 localStorage，服务端不校验它，不能当作访问控制
 - 白天/夜晚主题切换（顶部太阳/月亮按钮，跟随系统默认，记住选择）
@@ -406,6 +418,9 @@ server/music/itunes.js          iTunes 试听适配器（30 秒片段，兜底�
 server/music/des.js             纯 JS 的 DES-ECB 解密（Node 的 OpenSSL 3 不带 legacy provider）
 server/music/http.js            音乐源出网封装（复用影视源的出口校验 + 代理）
 server/music/default-sources.json 内置音乐源实例清单
+server/douyin/sign.js        抖音 a_bogus 签名（纯 JS：SM3 / RC4 / 噪声编码）
+server/douyin/client.js      抖音接口适配器（ttwid / Cookie / 推荐流 / 精选 / 搜索 / 字段归一化）
+server/douyin/routes.js      /api/douyin/* 路由 + 媒体 Range 代理 + CDN 白名单
 server/env.js                   读取根目录 .env（真实环境变量优先，不引入 dotenv）
 .env.example                    环境变量模板（复制成 .env 使用，.env 不进版本库）
 data/                  m3u 播放列表目录（不入 git，需手动同步）
@@ -418,6 +433,8 @@ src/lib/fetch.js       远程加载与代理降级
 src/lib/storage.js     localStorage 封装
 src/lib/vod.js         影视接口客户端
 src/lib/music.js       音乐接口客户端
+src/lib/douyin.js      抖音接口客户端
+src/views/DouyinView.vue 抖音竖屏浏览 / 搜索 / Cookie 设置页
 src/stores/            播放列表 / 播放器 / 收藏最近 / UI / 登录 / 影视(源/收藏/历史/配置) / 音乐(源/队列/收藏/历史)
 src/components/VodNav.vue  影视子导航
 src/components/MusicNav.vue 音乐子导航
@@ -427,6 +444,7 @@ scripts/test-m3u.mjs   m3u 解析器单元测试
 scripts/test-music.mjs 音乐源单元测试（DES 测试向量 / 各音源字段归一化 / 选源策略）
 scripts/test-hls.mjs  播放代理的 Range 处理测试（开放区间收成有界区间）
 scripts/test-env.mjs  .env 解析测试
+scripts/test-douyin.mjs 抖音签名与字段归一化测试（离线）
 scripts/e2e-hgd.mjs            内置短剧源（黄瓜短剧）端到端测试
 scripts/e2e-vidhub.mjs         内置影视站（Vidhub）端到端测试
 scripts/e2e-vod.mjs            影视流程端到端测试（需本机 Edge/Chrome）
@@ -451,3 +469,5 @@ docs/deploy-env-checklist.md   部署环境变量检查清单（重点：VOD_HTT
 
 本轮安全加固与修复的完整记录（问题清单与对应提交、环境变量速查、上线检查清单、已知取舍）见
 [docs/code-review-2026-10.md](docs/code-review-2026-10.md)。
+
+本轮新增：抖音短视频只读模式（推荐流 / 精选 / 搜索 / 竖屏播放 / 媒体代理 / Cookie 配置），见 README「抖音短视频」一节。

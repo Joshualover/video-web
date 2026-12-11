@@ -17,6 +17,12 @@ import VodHistoryView from './views/VodHistoryView.vue'
 import VodSourcesView from './views/VodSourcesView.vue'
 import MusicView from './views/MusicView.vue'
 import MusicSourcesView from './views/MusicSourcesView.vue'
+import DouyinView from './views/DouyinView.vue'
+import BiliView from './views/BiliView.vue'
+import YouTubeView from './views/YouTubeView.vue'
+import TikTokView from './views/TikTokView.vue'
+import LiveView from './views/LiveView.vue'
+import XhsView from './views/XhsView.vue'
 
 // 移动端：频道浏览先进入分组页（无 group 参数时）
 function mobileChannelGuard(to) {
@@ -52,6 +58,12 @@ const router = createRouter({
     { path: '/vod/history', name: 'vod-history', component: VodHistoryView },
     { path: '/vod/sources', name: 'vod-sources', component: VodSourcesView },
     { path: '/music', name: 'music', component: MusicView },
+    { path: '/douyin', name: 'douyin', component: DouyinView },
+    { path: '/bili', name: 'bili', component: BiliView },
+    { path: '/youtube', name: 'youtube', component: YouTubeView },
+    { path: '/tiktok', name: 'tiktok', component: TikTokView },
+    { path: '/live', name: 'live', component: LiveView },
+    { path: '/xhs', name: 'xhs', component: XhsView },
     { path: '/music/sources', name: 'music-sources', component: MusicSourcesView },
     { path: '/vod/detail/:site/:id', name: 'vod-detail', component: VodDetailView },
     { path: '/vod/play/:site/:id', name: 'vod-play', component: VodPlayerView }
