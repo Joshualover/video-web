@@ -31,6 +31,7 @@ export const hongguoApi = {
   search: (wd, cursor) => apiGet('/api/hongguo/search', { wd, cursor }),
   detail: (id) => apiGet('/api/hongguo/detail', { id }),
   play: (series, episode) => apiGet('/api/hongguo/play', { series, episode }),
+  register: () => apiSend('/api/hongguo/register', {}),
   saveDevice: (deviceId, installId) => apiSend('/api/hongguo/device', { deviceId, installId }),
   clearDevice: () => apiSend('/api/hongguo/device', null, 'DELETE')
 }

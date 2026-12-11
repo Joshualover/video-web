@@ -34,7 +34,19 @@ const deviceOpen = ref(false)
 const deviceId = ref('')
 const installId = ref('')
 const savingDevice = ref(false)
+const registering = ref(false)
 const failedImages = reactive(new Set())
+
+async function autoRegister() {
+  registering.value = true
+  try {
+    const result = await hongguoApi.register()
+    await refreshStatus()
+    uiStore.toast(result?.hasTicket ? '匿名设备注册成功' : '设备已注册（无票据，可能受限）', 'success')
+    load(true)
+  } catch (err) { uiStore.toast(err?.message || '自动注册失败', 'error') }
+  finally { registering.value = false }
+}
 
 async function refreshStatus() {
   try { status.value = await hongguoApi.status() }
@@ -109,7 +121,10 @@ async function clearDevice() {
   } catch (err) { uiStore.toast(err?.message || '清除失败', 'error') }
 }
 
-onMounted(() => refreshStatus().then(() => load(true)))
+onMounted(() => refreshStatus().then(() => {
+  if (status.value.configured) load(true)
+  else autoRegister()
+}))
 </script>
 
 <template>
@@ -138,7 +153,7 @@ onMounted(() => refreshStatus().then(() => load(true)))
 
     <div class="notice">
       <AlertTriangle :size="16" />
-      <span>签名算法（含 playback 的 Argus 551 / Ladon / medusa v5）已与 SDK 向量对齐；设备注册协议在闭源 SDK 内无法实现，需从真机/抓包提供 device_id。</span>
+      <span>签名（含 playback 的 Argus 551 / Ladon / medusa v5）与匿名设备注册协议均已按 openhongguo SDK 移植并对齐，进入页面自动注册设备。</span>
     </div>
 
     <div v-if="error" class="alert" role="alert">
@@ -148,10 +163,14 @@ onMounted(() => refreshStatus().then(() => load(true)))
     </div>
 
     <div v-if="!status.configured" class="empty-state panel onboarding">
-      <Cookie :size="30" />
-      <h2>先配置设备身份</h2>
-      <p>红果 API 需要合法设备身份。签名算法已完整移植并对齐 SDK 向量，但设备注册（device_register）的精确请求格式在闭源 SDK 内，无法自动完成。请从红果真机或抓包获取 device_id 与 install_id 后填入。</p>
-      <button type="button" class="primary-btn" @click="deviceOpen = true">设置设备身份</button>
+      <Loader2 v-if="registering" :size="30" class="spin" />
+      <Cookie v-else :size="30" />
+      <h2>{{ registering ? '正在注册匿名设备…' : '设备身份未就绪' }}</h2>
+      <p>签名与注册协议已按 openhongguo SDK 完整移植：进入页面会自动注册一台匿名设备（device_register），成功后即可浏览。若自动注册失败，可重试或手动填写 device_id / install_id。</p>
+      <div class="onboarding-actions">
+        <button type="button" class="primary-btn" :disabled="registering" @click="autoRegister">{{ registering ? '注册中…' : '重新注册设备' }}</button>
+        <button type="button" class="ghost-btn" @click="deviceOpen = true">手动填写</button>
+      </div>
     </div>
 
     <div v-else class="feed-wrap">
@@ -216,7 +235,7 @@ onMounted(() => refreshStatus().then(() => load(true)))
     <div v-if="deviceOpen" class="modal-mask" @click.self="deviceOpen = false">
       <div class="modal" role="dialog" aria-modal="true" aria-label="设置设备身份">
         <div class="modal-head"><h2>设备身份</h2><button type="button" class="icon-btn" @click="deviceOpen = false"><X :size="17" /></button></div>
-        <p class="modal-tip">从红果 App 真机或抓包获取 <code>device_id</code> / <code>install_id</code>；以 0600 权限保存在 <code>data/hongguo-device.json</code>，不会下发到页面。</p>
+        <p class="modal-tip">通常无需手动填写（进入页面会自动注册）。如需覆盖，从红果 App 真机或抓包获取 <code>device_id</code> / <code>install_id</code>；以 0600 权限保存在 <code>data/hongguo-device.json</code>。</p>
         <label class="field">device_id<input v-model="deviceId" type="text" spellcheck="false" placeholder="如 7100000000000001" /></label>
         <label class="field">install_id（可选）<input v-model="installId" type="text" spellcheck="false" placeholder="如 7200000000000001" /></label>
         <div class="modal-actions">
@@ -256,6 +275,7 @@ onMounted(() => refreshStatus().then(() => load(true)))
 .panel-count{display:inline-flex;align-items:center;gap:5px;color:var(--text-faint);font-size:12px}
 .onboarding{display:grid;place-content:center;justify-items:center;gap:12px;padding:64px 20px;text-align:center;color:var(--text-dim)}
 .onboarding h2{margin:0;color:var(--text);font-size:18px} .onboarding p{margin:0;max-width:520px;font-size:13px;line-height:1.7}
+.onboarding-actions{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
 .primary-btn{border:0;border-radius:9px;background:var(--brand);color:#fff;padding:10px 20px;font-size:13px;font-weight:600;transition:filter .15s,scale .12s}
 .primary-btn:hover:not(:disabled){filter:brightness(1.12)} .primary-btn:active{scale:.97}
 .feed-wrap{display:grid;gap:14px}

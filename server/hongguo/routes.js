@@ -7,7 +7,7 @@ import { agentFor, proxyStatus } from '../net.js'
 import { ALLOW_INSECURE_TLS, assertPublicTarget, tokenFromRequest } from '../proxy-core.js'
 import { DEFAULT_UA } from './sign.js'
 import {
-  clearDevice, getDevice, getFeed, getSeriesDetail, playEpisode, saveDevice, searchSeries
+  clearDevice, getDevice, getFeed, getSeriesDetail, playEpisode, registerNewDevice, saveDevice, searchSeries
 } from './client.js'
 
 const router = express.Router()
@@ -45,6 +45,7 @@ router.get('/status', async (_req, res) => {
       configured: Boolean(device),
       deviceId: device ? String(device.deviceId).slice(0, 4) + '****' : '',
       signature: 'aligned-with-openhongguo-sdk-vectors',
+      autoRegister: true,
       proxy: proxyStatus()
     })
   } catch (err) { fail(res, err, '读取红果配置失败') }
@@ -53,6 +54,13 @@ router.get('/status', async (_req, res) => {
 router.post('/device', async (req, res) => {
   try { res.json(await saveDevice({ deviceId: req.body?.deviceId, installId: req.body?.installId })) }
   catch (err) { fail(res, err, '保存设备身份失败') }
+})
+
+router.post('/register', async (_req, res) => {
+  try {
+    const result = await registerNewDevice()
+    res.json({ ok: true, deviceId: String(result.deviceId).slice(0, 4) + '****', hasTicket: Boolean(result.ttreq) })
+  } catch (err) { fail(res, err, '自动注册设备失败') }
 })
 
 router.delete('/device', async (_req, res) => {
