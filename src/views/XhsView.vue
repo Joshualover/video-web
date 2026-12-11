@@ -135,7 +135,7 @@ onMounted(() => {
           <p>笔记浏览 · 图文 / 视频 — 只读模式</p>
         </div>
         <span class="status-pill" :class="{ on: status.configured }">
-          <span class="dot" />{{ status.configured ? 'Cookie 已配置' : '需要登录 Cookie' }}
+          <span class="dot" />{{ status.bridge ? `桥接 ${status.bridge.count} 条` : (status.configured ? 'Cookie 已配置' : '未接入数据') }}
         </span>
       </div>
       <div class="toolbar-actions">
@@ -151,7 +151,8 @@ onMounted(() => {
 
     <div class="notice">
       <AlertTriangle :size="16" />
-      <span>骨架实现：签名不等价于小红书站点真实算法，接口可能返回风控/签名错误。真实数据需在有登录态的环境验证。</span>
+      <span>数据来自 ego-browser 桥接（复用你已登录的小红书会话）：运行 scripts/xhs-bridge.mjs 导出真实笔记，页面即可展示；签名 API 仅作备用。</span>
+      <span v-if="status.bridge">缓存 {{ status.bridge.count }} 条 · {{ new Date(status.bridge.exportedAt).toLocaleString() }}</span>
     </div>
 
     <div v-if="error" class="alert" role="alert">
@@ -162,9 +163,9 @@ onMounted(() => {
 
     <div v-if="!status.configured" class="empty-state panel onboarding">
       <Cookie :size="30" />
-      <h2>先配置小红书 Cookie</h2>
-      <p>小红书游客接口已关闭，所有浏览都需要登录态。请在浏览器登录小红书后，复制整条 Cookie 粘贴进来。</p>
-      <button type="button" class="primary-btn" @click="cookieOpen = true">设置 Cookie</button>
+      <h2>还没有小红书数据</h2>
+      <p>推荐方式：在 ego-browser 登录小红书，运行 <code>ego-browser nodejs &lt; scripts/xhs-bridge.mjs</code> 导出真实笔记（Feed），服务端读取后这里就会显示。也可手动粘贴 Cookie 作为备用。</p>
+      <button type="button" class="primary-btn" @click="cookieOpen = true">手动设置 Cookie</button>
     </div>
 
     <div v-else class="feed-wrap">

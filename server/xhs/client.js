@@ -14,6 +14,8 @@ import { DEFAULT_UA, signHeaders } from './sign.js'
 
 const DATA_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../data')
 const COOKIE_FILE = path.join(DATA_DIR, 'xiaohongshu.json')
+export const BRIDGE_FILE = path.join(DATA_DIR, 'xhs-bridge.json')
+export const BRIDGE_MAX_AGE_MS = 24 * 60 * 60 * 1000 // 缓存 24 小时
 const API_ORIGIN = 'https://edith.xiaohongshu.com'
 const MAX_BODY = 8 * 1024 * 1024
 const MAX_REDIRECTS = 3
@@ -258,27 +260,76 @@ export function extractNotes(json) {
   return normalizeNotes(json?.items || [])
 }
 
+// ---- ego-browser 桥接缓存 -------------------------------------------------
+
+// 读取由 scripts/xhs-bridge.mjs（ego-browser）导出的真实数据，签名 API 无法用时作为数据源。
+async function readBridge() {
+  const data = await readJson(BRIDGE_FILE)
+  if (!data || !Array.isArray(data.feed) || !data.feed.length) return null
+  if (data.exportedAt && Date.now() - Number(data.exportedAt) > BRIDGE_MAX_AGE_MS) return null
+  return data
+}
+
+function normalizeBridgeNote(raw) {
+  if (!raw || !raw.id) return null
+  return {
+    id: String(raw.id),
+    type: String(raw.type || 'normal'),
+    title: String(raw.title || ''),
+    desc: String(raw.desc || ''),
+    author: String(raw.author || ''),
+    avatar: String(raw.avatar || ''),
+    cover: String(raw.cover || ''),
+    images: Array.isArray(raw.images) ? raw.images : [],
+    playUrl: '',
+    duration: 0,
+    likes: Number(raw.likes) || 0,
+    collects: Number(raw.collects) || 0,
+    comments: Number(raw.comments) || 0,
+    pageUrl: String(raw.pageUrl || `https://www.xiaohongshu.com/explore/${raw.id}`)
+  }
+}
+
 // ---- 取数动作 ------------------------------------------------------------
 
 export async function getFeed({ channel = 'recommend', cursor = '' } = {}) {
   if (channel !== 'recommend') throw httpError(400, '未知的小红书频道')
+  const bridge = await readBridge()
+  if (bridge) {
+    const items = bridge.feed.map(normalizeBridgeNote).filter(Boolean)
+    return { items, nextCursor: '', hasMore: false, source: 'bridge' }
+  }
   const body = JSON.stringify({ cursor_score: cursor || '', num: 20, refresh_type: 1, note_index: 0 })
   const json = await api('/api/sns/web/v1/homefeed', { method: 'POST', body })
   const items = extractNotes(json)
-  return { items, nextCursor: String(json?.cursor || ''), hasMore: Boolean(json?.has_more) }
+  return { items, nextCursor: String(json?.cursor || ''), hasMore: Boolean(json?.has_more), source: 'api' }
 }
 
 export async function searchNotes({ wd, cursor = '' } = {}) {
   if (!wd) throw httpError(400, '缺少搜索关键词')
+  const bridge = await readBridge()
+  if (bridge) {
+    // 桥接缓存本地搜索：优先 search 结果，否则在 feed 里按关键词过滤标题/简介/作者
+    const pool = bridge.search?.length ? bridge.search : bridge.feed
+    const q = wd.trim().toLowerCase()
+    const matched = pool.filter((n) => !q || [n.title, n.desc, n.author].some((v) => String(v || '').toLowerCase().includes(q)))
+    return { items: matched.map(normalizeBridgeNote).filter(Boolean), hasMore: false, nextCursor: '', source: 'bridge' }
+  }
   const body = JSON.stringify({ keyword: wd, page: Number(cursor) || 1, page_size: 20, search_type: 'note' })
   const json = await api('/api/sns/web/v1/search/notes', { method: 'POST', body })
   const items = extractNotes(json)
-  return { items, hasMore: items.length >= 20, nextCursor: String((Number(cursor) || 1) + 1) }
+  return { items, hasMore: items.length >= 20, nextCursor: String((Number(cursor) || 1) + 1), source: 'api' }
 }
 
 export async function getNoteDetail(id) {
   const noteId = String(id || '').trim()
   if (!noteId) throw httpError(400, '缺少笔记 id')
+  const bridge = await readBridge()
+  if (bridge) {
+    const found = bridge.feed.find((n) => String(n.id) === noteId)
+    if (found) return normalizeBridgeNote(found)
+    if (bridge.note && String(bridge.note.id) === noteId) return normalizeBridgeNote(bridge.note)
+  }
   const body = JSON.stringify({ note_id: noteId })
   const json = await api('/api/sns/web/v1/feed', { method: 'POST', body })
   const raw = json?.items?.[0] || json?.note || json
