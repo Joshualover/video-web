@@ -49,6 +49,7 @@ import youtubeRouter from './youtube/routes.js'
 import tiktokRouter from './tiktok/routes.js'
 import liveRouter from './live/routes.js'
 import xhsRouter from './xhs/routes.js'
+import hongguoRouter from './hongguo/routes.js'
 import { checkSources as checkMusicSources, getSources as getMusicSources } from './music/sources.js'
 
 const app = express()
@@ -136,7 +137,7 @@ const RATE_LIMIT_PER_MIN = Math.max(Number(process.env.RATE_LIMIT_PER_MIN ?? 600
 const RATE_LIMIT_HEAVY_PER_MIN = Math.max(Number(process.env.RATE_LIMIT_HEAVY_PER_MIN ?? 30) || 0, 0)
 // 登录单独一档：防止拿口令爆破（WEB_LOGIN 场景）
 const RATE_LIMIT_LOGIN_PER_MIN = Math.max(Number(process.env.RATE_LIMIT_LOGIN_PER_MIN ?? 10) || 0, 0)
-const HEAVY_ROUTE_RE = /^\/api\/(vod\/search|vod\/best|vod\/quality|site-search|site-crawl|music\/search|music\/match|douyin\/feed|douyin\/search|bili\/feed|bili\/search|youtube\/search|tiktok\/feed|tiktok\/search|live\/rooms|live\/search|xhs\/feed|xhs\/search|search|source-list)/
+const HEAVY_ROUTE_RE = /^\/api\/(vod\/search|vod\/best|vod\/quality|site-search|site-crawl|music\/search|music\/match|douyin\/feed|douyin\/search|bili\/feed|bili\/search|youtube\/search|tiktok\/feed|tiktok\/search|live\/rooms|live\/search|xhs\/feed|xhs\/search|hongguo\/feed|hongguo\/search|search|source-list)/
 const RATE_LIMITS = {
   l: RATE_LIMIT_LOGIN_PER_MIN,
   h: RATE_LIMIT_HEAVY_PER_MIN,
@@ -791,6 +792,7 @@ app.use('/api/youtube', assertProxyToken, youtubeRouter)
 app.use('/api/tiktok', assertProxyToken, tiktokRouter)
 app.use('/api/live', assertProxyToken, liveRouter)
 app.use('/api/xhs', assertProxyToken, xhsRouter)
+app.use('/api/hongguo', assertProxyToken, hongguoRouter)
 
 // ---- LibreTV 风格顶层别名（/api/search /api/detail /api/status /api/hot-list
 //      /api/bangumi/calendar /api/source-list），供第三方客户端直连 ----

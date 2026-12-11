@@ -23,6 +23,7 @@ import YouTubeView from './views/YouTubeView.vue'
 import TikTokView from './views/TikTokView.vue'
 import LiveView from './views/LiveView.vue'
 import XhsView from './views/XhsView.vue'
+import HongguoView from './views/HongguoView.vue'
 
 // 移动端：频道浏览先进入分组页（无 group 参数时）
 function mobileChannelGuard(to) {
@@ -64,6 +65,7 @@ const router = createRouter({
     { path: '/tiktok', name: 'tiktok', component: TikTokView },
     { path: '/live', name: 'live', component: LiveView },
     { path: '/xhs', name: 'xhs', component: XhsView },
+    { path: '/hongguo', name: 'hongguo', component: HongguoView },
     { path: '/music/sources', name: 'music-sources', component: MusicSourcesView },
     { path: '/vod/detail/:site/:id', name: 'vod-detail', component: VodDetailView },
     { path: '/vod/play/:site/:id', name: 'vod-play', component: VodPlayerView }
