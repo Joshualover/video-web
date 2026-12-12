@@ -1,11 +1,13 @@
 // /api/hongguo/*：在 server/index.js 里以 assertProxyToken 挂出。
 // 只读模式：发现 / 搜索 / 剧集详情；封面走本站代理（红果 CDN 有防盗链）。
 import express from 'express'
+import fsSync from 'node:fs'
 import http from 'node:http'
 import https from 'node:https'
 import { agentFor, proxyStatus } from '../net.js'
 import { ALLOW_INSECURE_TLS, assertPublicTarget, tokenFromRequest } from '../proxy-core.js'
 import { DEFAULT_UA } from './sign.js'
+import { ensureTranscoded } from './transcode.js'
 import {
   clearDevice, getDevice, getFeed, getSeriesDetail, playEpisode, registerNewDevice, saveDevice, searchSeries
 } from './client.js'
@@ -140,5 +142,52 @@ router.get('/media', (req, res) => {
   if (!raw) return res.status(400).json({ error: '缺少 media url' })
   stream(req, res, raw)
 })
+
+// 取流并转码为 H.264/AAC（解密 bytevc DRM），前端 <video> 直接播放。
+// 首次请求需下载+转码（约十几秒），结果缓存到 data/hongguo-transcode/。
+const transcoding = new Map()
+router.get('/transcode', async (req, res) => {
+  const series = String(req.query.series || '').trim()
+  const episode = String(req.query.episode || '').trim()
+  if (!series || !episode) return res.status(400).json({ error: '缺少 series / episode 参数' })
+  const quality = String(req.query.quality || '')
+  try {
+    const data = await playEpisode(series, episode)
+    let chosen = data.streams.find((s) => quality && s.definition === quality) || data.streams[0]
+    if (!chosen) throw new Error('无可用播放流')
+    const tk = `${series}|${episode}|${chosen.definition}`
+    if (transcoding.has(tk)) {
+      const file = await transcoding.get(tk)
+      return serveFile(req, res, file)
+    }
+    const job = ensureTranscoded(chosen).then((r) => { transcoding.delete(tk); return r.file })
+    transcoding.set(tk, job)
+    const file = await job
+    serveFile(req, res, file)
+  } catch (err) {
+    fail(res, err, '取流转码失败')
+  }
+})
+
+function serveFile(req, res, file) {
+  const stat = fsSync.statSync(file)
+  const range = req.headers.range
+  res.set('Content-Type', 'video/mp4')
+  res.set('Accept-Ranges', 'bytes')
+  if (range) {
+    const m = /bytes=(\d+)-(\d*)/.exec(range)
+    if (m) {
+      const start = Math.min(Number(m[1]), stat.size - 1)
+      const end = m[2] ? Math.min(Number(m[2]), stat.size - 1) : stat.size - 1
+      res.status(206)
+      res.set('Content-Range', `bytes ${start}-${end}/${stat.size}`)
+      res.set('Content-Length', String(end - start + 1))
+      fsSync.createReadStream(file, { start, end }).pipe(res)
+      return
+    }
+  }
+  res.set('Content-Length', String(stat.size))
+  fsSync.createReadStream(file).pipe(res)
+}
 
 export default router

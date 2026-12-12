@@ -372,7 +372,12 @@ function parsePlaybackResponse(json, episodeID) {
     const meta = item.video_meta || item
     let playUrl = ''
     try { playUrl = decodePlaybackUrl(item.main_url || item.backup_url || item.m3u8 || '', seed) } catch {}
-    return { definition: String(meta.definition || ''), quality: String(meta.quality || meta.quality_desc || ''), codec: String(meta.codec_type || ''), width: Number(meta.vwidth) || 0, height: Number(meta.vheight) || 0, playUrl }
+    const enc = item.encrypt_info || meta.encrypt_info || {}
+    return {
+      definition: String(meta.definition || ''), quality: String(meta.quality || meta.quality_desc || ''),
+      codec: String(meta.codec_type || ''), width: Number(meta.vwidth) || 0, height: Number(meta.vheight) || 0,
+      playUrl, protected: Boolean(enc.encrypt), spadeA: String(enc.spade_a || ''), method: String(enc.encryption_method || '')
+    }
   }).filter((x) => x.playUrl)
   if (!streams.length) throw new HongguoError(502, '播放响应未解析到可播放流')
   streams.sort((a, b) => (b.height || 0) - (a.height || 0))

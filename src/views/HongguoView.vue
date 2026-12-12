@@ -94,9 +94,11 @@ async function playEpisode(ep) {
   if (!detail.value?.id || !ep?.id) return
   playing.value = true; playUrl.value = ''; videoError.value = ''; activeEpisode.value = ep.id
   try {
-    const data = await hongguoApi.play(detail.value.id, ep.id)
-    playUrl.value = data.streams?.[0]?.playUrl || ''
-    if (!playUrl.value) throw new Error('没有可播放的地址')
+    // bytevc 是加密 HEVC，浏览器无法直接播；走服务端解密+转码 H.264 端点。
+    const token = import.meta.env?.VITE_PROXY_TOKEN || ''
+    const q = new URLSearchParams({ series: detail.value.id, episode: ep.id })
+    if (token) q.set('token', token)
+    playUrl.value = `/api/hongguo/transcode?${q.toString()}`
   } catch (err) { uiStore.toast(err?.message || '取流失败', 'error') }
   finally { playing.value = false }
 }
@@ -218,7 +220,7 @@ onMounted(() => refreshStatus().then(() => {
           <h3 class="detail-title">{{ detail.title }}</h3>
           <p v-if="detail.desc" class="detail-desc">{{ detail.desc }}</p>
           <div v-if="playUrl" class="detail-player">
-            <video :key="playUrl" :src="playUrl" controls playsinline preload="metadata" @error="videoError = '浏览器无法解码红果的 HEVC(bytevc) 私有编码，请在红果 App 观看'" />
+            <video :key="playUrl" :src="playUrl" controls playsinline preload="metadata" @waiting="uiStore.toast('首次播放需服务端解密并转码，请稍候（约 20-40 秒）', 'info')" @error="videoError = '转码播放失败，请稍后重试；也可直接在红果 App 观看'" />
             <div v-if="videoError" class="video-fallback">
               <AlertTriangle :size="18" />
               <span>{{ videoError }}</span>
@@ -232,7 +234,7 @@ onMounted(() => refreshStatus().then(() => {
               {{ ep.index }} · {{ ep.title }}
             </button>
           </div>
-          <p v-if="!playUrl" class="play-note"><AlertTriangle :size="14" /> 点选集即可播放：取流走 playback V5/legacy 签名（Argus 551 + Ladon + medusa v5），已与 SDK 向量对齐。</p>
+          <p v-if="!playUrl" class="play-note"><AlertTriangle :size="14" /> 点选集播放：服务端会解密红果私有编码并转码为 H.264，首次需等待约 20-40 秒。</p>
           <a v-if="detail.pageUrl" class="detail-link" :href="detail.pageUrl" target="_blank" rel="noopener noreferrer"><ExternalLink :size="14" /> 在红果打开</a>
         </template>
         <div v-else class="detail-loading"><AlertTriangle :size="24" /><span>未获取到剧集内容</span></div>
