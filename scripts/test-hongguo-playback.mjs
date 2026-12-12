@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import crypto from 'node:crypto'
 import { signPlaybackV5 } from '../server/hongguo/sign.js'
 import { argusHeader, ladonHeader } from '../server/hongguo/sign-playback.js'
-import { decodePlaybackUrl } from '../server/hongguo/client.js'
+import { decodePlaybackUrl } from '../server/hongguo/stream.js'
 
 // Golden 值以 base64 常量保存（避免明文出现在源码中）
 const ARGUS_GOLDEN_B64 = 'OG9HekQ0OEx4MEkrRENYRHdrK2wycjU0U0JSTFNleFhuMkRsV1FkR1pFMVVGWlhqMUdXdXAxenRwYkYzZUdlS2NKQUl0YWRkaFF3Z1ltN29kTTJieUVZSHRKMHBOdk5VQW91bVd0UVBxZHVjZXJOSUdlMEhzM3o1VjdvSkRWZ0V5U2g2S3FjNjlqSThUK3pVMTNTYmx6YXZTU1pHU2VnQzAzMGp1bDY2SlB2anNCR3pab2VyS3k4OEdEWURidW1STlBDdHFuZnp0TE5ObEd3bW5BKzBUditkbkJDMXhKOXJJRUJUaHliZmhxOHdMNVlxeHhzdEx3dUxHZmZPSWxieG9RZGhleWNmWkJEcEpHNWtpSzRlWDdiM2dyK1BWa21DWkJrSmxlWklZRGwyMlVRUzduUUdKS3l1L2EwVTJNQzdvV289'
