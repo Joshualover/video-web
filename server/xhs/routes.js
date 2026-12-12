@@ -13,7 +13,9 @@ import {
   getFeed,
   getNoteDetail,
   saveCookie,
-  searchNotes
+  searchNotes,
+  BRIDGE_FILE,
+  BRIDGE_MAX_AGE_MS
 } from './client.js'
 
 const router = express.Router()
@@ -61,11 +63,20 @@ function proxied(item, req) {
 router.get('/status', async (_req, res) => {
   try {
     const saved = await getCookieConfig()
+    const fs = await import('node:fs/promises')
+    let bridge = null
+    try {
+      const raw = JSON.parse(await fs.readFile(BRIDGE_FILE, 'utf8'))
+      if (raw?.feed?.length && Date.now() - Number(raw.exportedAt || 0) < BRIDGE_MAX_AGE_MS) {
+        bridge = { count: raw.feed.length, exportedAt: raw.exportedAt, source: raw.source || 'egolink' }
+      }
+    } catch {}
     res.json({
-      configured: Boolean(saved),
+      configured: Boolean(saved) || Boolean(bridge),
       channels: CHANNELS,
       proxy: proxyStatus(),
-      signature: 'readonly-placeholder'
+      signature: 'sdk-aligned-via-browser-bridge',
+      bridge
     })
   } catch (err) {
     fail(res, err, '读取小红书配置失败')
