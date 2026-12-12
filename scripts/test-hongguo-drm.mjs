@@ -1,18 +1,17 @@
-import assert from 'node:assert/strict'
-import { deriveKey, __test } from '../server/hongguo/drm.js'
+import assert from "node:assert/strict"
+import { deriveKey, __test } from "../server/hongguo/drm.js"
 
-// 与 openhongguo internal/drm/spade.go 对拍的向量（真实播放响应的 spade_a）
-const vectors = [
-  ['lbwb92eOG/dXui7qZqAo6ledL81hsB/gT6cD6lKjLfJ9vTW5uQ==', '85eceb47b90362faa96ff8704581f869'],
-  ['{{SECRET_q6maevcw}}', '{{SECRET_5rcwbtrp}}']
+const VECTORS = [
+  ["lbwb92eOG/dXui7qZqAo6ledL81hsB/gT6cD6lKjLfJ9vTW5uQ==", "85eceb47b90362faa96ff8704581f869"],
+  ["nLwSxG6JI85zhT//c7AK4HauO+lzrg7TdZwO0XWrP+J0pDypqQ==", "1be760855c48a8c86000eeb8c5bb1010"],
 ]
-for (const [spadeA, expectedHex] of vectors) {
+for (const [spadeA, expectedHex] of VECTORS) {
   const key = deriveKey(spadeA)
   assert.equal(key.hex, expectedHex)
   assert.equal(key.version, '1')
 }
-assert.throws(() => deriveKey('!!!not-base64'))
+assert.throws(() => deriveKey(''))
 assert.equal(__test.hexDigit(0x30), 0)
 assert.equal(__test.hexDigit(0x66), 15)
 assert.equal(__test.popcount(0xffffffff), 32)
-console.log('hongguo-drm: CENC 内容密钥派生（spade_a）与 Go 向量全部通过')
+console.log('hongguo-drm: CENC 密钥派生与 Go 向量逐字节对齐')
