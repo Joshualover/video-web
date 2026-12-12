@@ -30,6 +30,7 @@ const loadingDetail = ref(false)
 const playing = ref(false)
 const playUrl = ref('')
 const activeEpisode = ref(null)
+const videoError = ref('')
 const deviceOpen = ref(false)
 const deviceId = ref('')
 const installId = ref('')
@@ -91,7 +92,7 @@ async function openDetail(item) {
 
 async function playEpisode(ep) {
   if (!detail.value?.id || !ep?.id) return
-  playing.value = true; playUrl.value = ''; activeEpisode.value = ep.id
+  playing.value = true; playUrl.value = ''; videoError.value = ''; activeEpisode.value = ep.id
   try {
     const data = await hongguoApi.play(detail.value.id, ep.id)
     playUrl.value = data.streams?.[0]?.playUrl || ''
@@ -178,6 +179,7 @@ onMounted(() => refreshStatus().then(() => {
         <h2>{{ mode === 'search' ? `「${keyword}」的结果` : '发现' }}</h2>
         <span v-if="loading" class="panel-count"><Loader2 class="spin" :size="14" /> 加载中…</span>
         <span v-else class="panel-count">{{ items.length }} 部短剧</span>
+        <button type="button" class="refresh-btn" :disabled="loading" @click="load(true)"><RefreshCw :size="14" /> 刷新</button>
       </div>
       <div v-if="loading && !items.length" class="waterfall">
         <div v-for="n in 10" :key="n" class="series-card panel skeleton-card">
@@ -216,7 +218,12 @@ onMounted(() => refreshStatus().then(() => {
           <h3 class="detail-title">{{ detail.title }}</h3>
           <p v-if="detail.desc" class="detail-desc">{{ detail.desc }}</p>
           <div v-if="playUrl" class="detail-player">
-            <video :key="playUrl" :src="playUrl" controls playsinline preload="metadata" />
+            <video :key="playUrl" :src="playUrl" controls playsinline preload="metadata" @error="videoError = '浏览器无法解码红果的 HEVC(bytevc) 私有编码，请在红果 App 观看'" />
+            <div v-if="videoError" class="video-fallback">
+              <AlertTriangle :size="18" />
+              <span>{{ videoError }}</span>
+              <a v-if="detail.pageUrl" class="fallback-link" :href="detail.pageUrl" target="_blank" rel="noopener noreferrer"><ExternalLink :size="14" /> 在红果 App / 网页打开</a>
+            </div>
           </div>
           <div v-else-if="playing" class="detail-loading"><Loader2 :size="24" class="spin" /><span>取流中…</span></div>
           <div v-if="detail.episodes.length" class="episode-head">选集（{{ detail.episodes.length }}）</div>
@@ -272,6 +279,8 @@ onMounted(() => refreshStatus().then(() => {
 .alert span{flex:1} .alert button{display:inline-flex;align-items:center;gap:5px;border:0;background:transparent;color:inherit;font-size:13px}
 .panel{background:var(--panel);border:1px solid var(--border);border-radius:14px}
 .panel-head{display:flex;align-items:center;gap:10px} .panel-head h2{margin:0;font-size:16px}
+.refresh-btn{display:inline-flex;align-items:center;gap:5px;margin-left:auto;border:1px solid var(--border);background:var(--panel-2);color:var(--text-dim);border-radius:8px;padding:5px 11px;font-size:12px;transition:color .15s,border-color .15s}
+.refresh-btn:hover:not(:disabled){color:var(--brand);border-color:var(--brand)}
 .panel-count{display:inline-flex;align-items:center;gap:5px;color:var(--text-faint);font-size:12px}
 .onboarding{display:grid;place-content:center;justify-items:center;gap:12px;padding:64px 20px;text-align:center;color:var(--text-dim)}
 .onboarding h2{margin:0;color:var(--text);font-size:18px} .onboarding p{margin:0;max-width:520px;font-size:13px;line-height:1.7}
@@ -312,6 +321,8 @@ onMounted(() => refreshStatus().then(() => {
 .episode-chip.active{border-color:var(--brand);background:var(--brand-soft);color:var(--brand);opacity:1}
 .detail-player{margin-top:14px;border-radius:10px;overflow:hidden;background:#000}
 .detail-player video{display:block;width:100%;max-height:60dvh;object-fit:contain}
+.video-fallback{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 12px;background:color-mix(in srgb,var(--warning) 10%,transparent);color:var(--warning);font-size:12px;line-height:1.6}
+.fallback-link{display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border-radius:7px;background:var(--warning);color:#1d222b;font-weight:600;margin-left:auto}
 .play-note{display:flex;align-items:center;gap:6px;color:var(--warning);font-size:12px;line-height:1.6;margin:14px 0 0}
 .detail-link{display:inline-flex;align-items:center;gap:5px;color:var(--brand);font-size:12px;margin-top:12px}
 .spin{animation:spin 1s linear infinite} @keyframes spin{to{transform:rotate(360deg)}}
