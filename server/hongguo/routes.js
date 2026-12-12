@@ -8,8 +8,9 @@ import { agentFor, proxyStatus } from '../net.js'
 import { ALLOW_INSECURE_TLS, assertPublicTarget, tokenFromRequest } from '../proxy-core.js'
 import { DEFAULT_UA } from './sign.js'
 import { ensureTranscoded } from './transcode.js'
+import { playEpisode } from './stream.js'
 import {
-  clearDevice, getDevice, getFeed, getSeriesDetail, playEpisode, registerNewDevice, saveDevice, searchSeries
+  clearDevice, getDevice, getFeed, getSeriesDetail, registerNewDevice, saveDevice, searchSeries
 } from './client.js'
 
 const router = express.Router()
